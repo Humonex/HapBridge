@@ -81,7 +81,7 @@ $ samtools index haplotagged.bam
 
 # HapBridge
 $ python bridge.py haplotype_output_file_hapcut2.vcf.gz haplotagged.bam HapBridge_phased.vcf -t 30
-$ python bridge.py haplotype_output_file_hapcut2.vcf.gz haplotagged.bam HapBridge_phased.vcf HapBridge_haplotagged.vcf -t 30
+$ python bridge.py haplotype_output_file_hapcut2.vcf.gz haplotagged.bam HapBridge_phased.vcf HapBridge_haplotagged.bam -t 30
 
 ```
 ## NOTE
