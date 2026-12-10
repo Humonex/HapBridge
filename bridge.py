@@ -5,8 +5,8 @@ import gzip
 import pysam
 import re
 import itertools
-import misc
 import time
+import misc
 
 logger = misc.create_logger("bridge")
 
@@ -292,6 +292,175 @@ class Bridger(object):
                         rec.samples[0].phased = True
                                               
             ovcf.write(rec)
+    def extend_block_in_bam(self, ifname, ofname, links, phased, switchs = {}):
+        '''根据links标记得两个相邻得blocks扩展bam'''
+        logger.info("Bridger_extend_block_in_bam")
+        # rewrite BAM
+        #print(links)
+        haplotype = {} # block: block, hp
+        phased_dict= {}
+        num_CpG_phased = 0
+        num_all_read = 0
+        for read in phased:
+            key, value = read
+            if key in phased_dict:
+                phased_dict[key].append(value)
+            else:
+                phased_dict[key] = [value]
+        for blk1, (blk0, flip) in sorted(links.items(), key = lambda x: int(x[0][1])):
+            #print(blk0, blk1)
+            logger.info("extend_block_in_block: %s %s" % (blk0[0], blk1[0]))
+            assert int(blk1[1]) > int(blk0[1]) and blk1[0] == blk0[0]
+            swt = 0 if blk0 not in switchs else len(switchs[blk0])
+            
+            if blk0 in haplotype:
+                    blk2, flip1 = haplotype[blk0]
+                    haplotype[blk1] = (blk2, flip1 ^ flip ^ (swt % 2 != 0))
+            else:
+                    haplotype[blk1] = (blk0, flip ^ (swt % 2 != 0))
+        
+        # ibam = pysam.AlignmentFile(ifname, "rb")
+        # obam = pysam.AlignmentFile(ofname, "wb", template=ibam)
+        # for read in ibam.fetch():
+        #     num_all_read += 1
+        #     if read.qname in phased_dict:
+        #         values = phased_dict[read.qname]
+        #         if len(values) == 1:
+        #             ps, hp = values[0]
+        #             read.set_tag(tag="HP", value=hp, value_type="i")
+        #             print("read qname", read.qname, "hp", hp)
+        #         elif len(values) == 2:
+        #             ps1, hp1 = values[0]
+        #             ps2, hp2 = values[1]
+        #             if hp1 == hp2:
+        #                 read.set_tag(tag="HP", value=hp1, value_type="i")
+        #             else:
+        #                 read.set_tag(tag="HP", value=hp1, value_type="i")
+        #             print("read qname", read.qname, "hp", hp)
+        #         num_CpG_phased += 1
+        #     obam.write(read)
+        # print("num_CpG_phased", num_CpG_phased)
+        # print("num_all_read", num_all_read)
+        '''根据links标记得两个相邻得blocks扩展bam'''
+        logger.info("Bridger_extend_block_in_bam")
+        # rewrite BAM
+        #print(links)
+        haplotype = {} # block: block, hp
+        phased_dict= {}
+        for read in phased:
+            key, value = read
+            if key in phased_dict:
+                phased_dict[key].append(value)
+            else:
+                phased_dict[key] = [value]
+        for blk1, (blk0, flip) in sorted(links.items(), key = lambda x: int(x[0][1])):
+            #print(blk0, blk1)
+            logger.info("extend_block_in_block: %s %s" % (blk0[0], blk1[0]))
+            assert int(blk1[1]) > int(blk0[1]) and blk1[0] == blk0[0]
+            swt = 0 if blk0 not in switchs else len(switchs[blk0])
+            
+            if blk0 in haplotype:
+                    blk2, flip1 = haplotype[blk0]
+                    haplotype[blk1] = (blk2, flip1 ^ flip ^ (swt % 2 != 0))
+            else:
+                    haplotype[blk1] = (blk0, flip ^ (swt % 2 != 0))
+        
+        ibam = pysam.AlignmentFile(ifname, "rb")
+        obam = pysam.AlignmentFile(ofname, "wb", template=ibam)
+        for read in ibam.fetch():
+            if read.qname in phased_dict:
+                if len(phased_dict[read.qname]) == 1:
+                    ps ,hp = phased_dict[read.qname][0]
+                    blk = (read.reference_name, ps)
+                    swt = [] if blk not in switchs else switchs[blk]
+                    hp_flag = 0
+                    for s in swt:
+                        if read.pos > s:
+                            hp_flag += 1
+                    if blk in haplotype:
+                        nblk, flip = haplotype[blk]
+                        assert blk[0] == nblk[0]
+                        read.set_tag("PS", value= nblk[1])
+                        flip = flip ^ (hp_flag % 2 == 1)
+                        if flip:
+                            if hp == 1:
+                                read.set_tag(tag="HP", value= hp+1, value_type="i")
+                            else:
+                                read.set_tag(tag="HP", value= hp-1, value_type="i")
+                        else:
+                            read.set_tag(tag="HP", value= hp, value_type="i")
+                    else:
+                        flip = (hp_flag % 2 == 1)
+                        read.set_tag("PS", value= ps)
+                        if flip:
+                            if hp == 1:
+                                read.set_tag(tag="HP", value= hp+1, value_type="i")
+                            else:
+                                read.set_tag(tag="HP", value= hp-1, value_type="i")
+                        else :
+                            read.set_tag(tag="HP", value= hp, value_type="i")
+                else:
+                    ps1 ,hp1 = phased_dict[read.qname][0]
+                    ps2 ,hp2 = phased_dict[read.qname][1]
+                    blk = (read.reference_name, ps1)
+                    swt = [] if blk not in switchs else switchs[blk]
+                    hp_flag = 0
+                    for s in swt:
+                        if read.pos > s:
+                            hp_flag += 1
+                    if blk in haplotype:
+                        nblk, flip = haplotype[blk]
+                        assert blk[0] == nblk[0]
+                        read.set_tag("PS", value= nblk[1])
+                        flip = flip ^ (hp_flag % 2 == 1)
+                        if flip:
+                            if hp1 == 1:
+                                read.set_tag(tag="HP", value= hp1+1, value_type="i")
+                            else:
+                                read.set_tag(tag="HP", value= hp1-1, value_type="i")
+                        else:
+                            read.set_tag(tag="HP", value= hp1, value_type="i")
+                    else:
+                        read.set_tag("PS", value= ps1)
+                        flip = (hp_flag % 2 == 1)
+                        if flip:
+                            if hp1 == 1:
+                                read.set_tag(tag="HP", value= hp1+1, value_type="i")
+                            else:
+                                read.set_tag(tag="HP", value= hp1-1, value_type="i")
+                        else :
+                            read.set_tag(tag="HP", value= hp1, value_type="i")
+                    
+            else:
+                if read.has_tag("PS"):
+                    blk = (read.reference_name, read.get_tag("PS"))
+                    swt = [] if blk not in switchs else switchs[blk]
+                    hp_flag = 0
+                    for s in swt:
+                        if read.pos > s:
+                            hp_flag += 1
+                    if blk in haplotype:
+                        nblk, flip = haplotype[blk]
+                        assert blk[0] == nblk[0]
+                        read.set_tag("PS", value= nblk[1])
+                        flip = flip ^ (hp_flag % 2 == 1)
+                        if flip:
+                            hp = read.get_tag("HP")
+                            if hp == 1:
+                                read.set_tag(tag="HP", value= hp+1, value_type="i")
+                            else:
+                                read.set_tag(tag="HP", value= hp-1, value_type="i")
+                    else:
+                        flip = (hp_flag % 2 == 1)
+                        if flip:
+                            hp = read.get_tag("HP")
+                            if hp == 1:
+                                read.set_tag(tag="HP", value= hp+1, value_type="i")
+                            else:
+                                read.set_tag(tag="HP", value= hp-1, value_type="i")
+            obam.write(read)
+
+
                  
     
 
@@ -369,13 +538,13 @@ class MethBridger(Bridger):
         self.options["margin"] = 100000
         
         # read 有多少meth就可以判断单倍型
-        self.options["read_count"] = 5
+        self.options["read_count"] = 3
         self.options["read_rate"] = 0.6
         self.find_switch_time = 0
         self.bridge_two_blocks_time = 0
    
 
-    def bridge2(self, vcf_fname, bam_fname, ofname, detect_switch=True):
+    def bridge2(self, vcf_fname, bam_fname, ofname, of_bam_name, detect_switch=True):
         blocks = PhasedBlockSet.from_vcf(vcf_fname)
         print("start bridge2")  
 
@@ -413,15 +582,18 @@ class MethBridger(Bridger):
         print("----------------------------------------------------------")
 
         links, switchs = {}, {}
+        phased = []
         for job, rz in zip(jobs, result):
             if job[0] == 0:
                 swt, blk = rz, job[1]
                 switchs[(blk.chrom, blk.ps)] = swt
             elif job[0] == 1:
-                lnk, blk0, blk1 = rz, job[1], job[2]
+                lnk, blk0, blk1 = rz[0], job[1], job[2]
                 if lnk == 1:
+                    phased = phased + rz[1]
                     links[(blk1.chrom, blk1.ps)] = ((blk0.chrom, blk0.ps), False)
                 elif lnk == -1:
+                    phased = phased + rz[1]
                     links[(blk1.chrom, blk1.ps)] = ((blk0.chrom, blk0.ps), True)
         # for job, rz in zip(jobs, result):
         #     if job[0] == 1:
@@ -433,6 +605,7 @@ class MethBridger(Bridger):
 
 
         self.extend_block_in_vcf(vcf_fname, ofname, links, switchs)
+        self.extend_block_in_bam(bam_fname, of_bam_name, links, phased, switchs)
 
     # def run_job(self, job, bam_fname):
     #     logger.info("XXX start %d %d" % (job[0], job[1].ps))
@@ -615,21 +788,15 @@ class MethBridger(Bridger):
         def meth_options(self):
             return 8, 0.3, 0.3
         
-        global zero_count
-        global no_zero_count
+
         def bridge(self):
             meths0, meths1, unphased = self.collect_meths()
-
             meths3 = self.collect_middle_block_meths()
             meths_ASM = {}
             meths0_ASM = {}
             meths1_ASM = {}
 
             print("the length of the meths0, meths1, meths3", len(meths0), len(meths1), len(meths3))
-            if len(meths0) or len(meths1) == 0:
-                zero_count += 1
-            else:
-                no_zero_count += 1
        
             [v.verify_phased(*self.meth_options()) for v in itertools.chain(meths0.values(), meths1.values())]
             [v2.verify(*self.meth_options()) for v2 in itertools.chain(meths3.values())]
@@ -641,6 +808,9 @@ class MethBridger(Bridger):
             #在这个地方我需要调用一致性信息，在phase过程中就需要加入一致性信息，如果一致性信息差，就不把unphase的read加入到phased中
             self.extend_phased_reads(meths1, unphased)
             print("extend_phased_reads 后的the length of the meths0, meths1长度", len(meths0), len(meths1))
+            phased0 = self.get_phased_reads(meths0, unphased)
+            phased1 = self.get_phased_reads(meths1, unphased)
+            phased = phased0 + phased1
             #[v3.verify_phased(*self.meth_options()) for v3 in itertools.chain(meths0.values(), meths1.values())]
             #self.add_ASM(meths_ASM)
             links = self.get_meths_linkscores(meths3)
@@ -680,7 +850,7 @@ class MethBridger(Bridger):
             #return self.get_link(meths0, meths1)
             #return self.get_link_ASM(meths0_ASM, meths1_ASM)
             #[v4.verify_phased(*self.meth_options()) for v4 in itertools.chain(meths0_ASM.values(), meths1_ASM.values())]
-            return self.get_link_ASM(meths0_ASM, meths1_ASM)
+            return self.get_link_ASM(meths0_ASM, meths1_ASM),phased
 
 
         def extend_phased_reads(self, meths, unphased):
@@ -693,6 +863,22 @@ class MethBridger(Bridger):
                     [phased.add(r[0]) for r in phasing]
                 else:
                     break
+
+        def get_phased_reads(self, meths, unphased):
+            logger.info("Gap_get_phased_reads")
+            phased_tag = set()
+            phased = []
+            while True:
+                phasing = self.phase_reads(meths,unphased - phased_tag)
+
+                if len(phasing) > 0:
+                    for read, (ps ,hp)in phasing:
+                        sel = (ps ,hp) 
+                        phased_tag.add(read)
+                        phased.append((read.qname, sel))
+                else:
+                    break
+            return phased
            
 
         def collect_meths(self):
@@ -1262,6 +1448,7 @@ def main():
     parse.add_argument('vcf', help='The VCF file.')
     parse.add_argument('bam', help='The BAM file.')
     parse.add_argument("out_vcf", help="The output VCF file")
+    parse.add_argument("out_bam", help="The output BAM file")    
     parse.add_argument("-t", "--threads", help="number of threads", default=1, type=int)
     parse.add_argument("--str", help="")
     args = parse.parse_args()
@@ -1269,12 +1456,13 @@ def main():
     logger.info("Input VCF: %s" % args.vcf)
     logger.info("Input BAM: %s" % args.bam)
     logger.info("Output VCF: %s" % args.out_vcf)
+    logger.info("Ootput BAM: %s" % args.out_bam)
 
     bridger = MethBridger(args.threads)
     #bridger = SVBridger()
     #bridger.bridge_by_str(args.vcf, args.bam, args.str, args.out_vcf) 
     #bridger.check_blocks(args.vcf, args.bam, args.out_vcf) 
-    bridger.bridge2(args.vcf, args.bam, args.out_vcf)
+    bridger.bridge2(args.vcf, args.bam, args.out_vcf, args.out_bam)
     print("---------------------------------------------------")
     #bridger.find_switch(args.vcf, args.bam)
 
